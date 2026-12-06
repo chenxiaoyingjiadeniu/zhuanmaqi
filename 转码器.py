@@ -88,8 +88,8 @@ def build_mapping(key: str):
 class ZhuanMaQiApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("转码器")
-        self.root.geometry("540x460")
+        self.root.title("转码器 - 千禧网络怪谈复刻版（抖音@jadespart/陈小英家的牛）")
+        self.root.geometry("580x460")
         self.root.minsize(420, 340)
         self.root.configure(bg="#ECE9D8")
 

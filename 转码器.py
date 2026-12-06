@@ -1,100 +1,129 @@
 # -*- coding: utf-8 -*-
 """
-转码器 - 复刻《千禧网络怪谈第十三期》同款实时双向汉字转码工具
-基于 GB2312 一级汉字库（3755字）+ 扩展码表（4096字）实现无切换对称映射。
-与配套网页版采用完全一致的码表与密钥算法，桌面端与网页端输出完全互通。
+转码器 - 千禧网络怪谈复刻版（抖音@jadespart/陈小英家的牛）
+真实复刻《千禧网络怪谈第十三期》中的 UTF-8 ↔ GBK（简体中文 GB2312/GBK）乱码转码器：
+- 中文 -> 乱码：将文本按 UTF-8 编码后的字节流，强行用 GBK 解码（例如「彻底黑了」↔「褰诲簳榛戜簡」）。
+- 乱码 -> 中文：将乱码按 GBK 编回字节流，再用 UTF-8 还原；自动识别输入方向，无需手动切换。
+- 结合 GB2312 一级常用字库（3755 字）判断编码方向，并对奇数汉字截断导致的「」给出候选提示。
 """
 
+import re
 import tkinter as tk
-from tkinter import simpledialog
 
-DEFAULT_KEY = "runkang2000"
+WINDOW_TITLE = "转码器 - 千禧网络怪谈复刻版（抖音@jadespart/陈小英家的牛）"
 
 
-def _build_pools():
-    level1 = []
+def _build_gb2312_level1():
+    chars = []
     for high in range(0xB0, 0xD8):
         for low in range(0xA1, 0xFF):
             if high == 0xD7 and low >= 0xFA:
                 continue
-            level1.append(bytes([high, low]).decode("gb2312"))
-
-    level2_extra = []
-    seen = set(level1)
-    for high in range(0xD8, 0xF8):
-        for low in range(0xA1, 0xFF):
-            if len(level2_extra) >= 341:
-                break
-            ch = bytes([high, low]).decode("gb2312")
-            if ch not in seen:
-                level2_extra.append(ch)
-                seen.add(ch)
-        if len(level2_extra) >= 341:
-            break
-
-    plain_pool = level1 + level2_extra
-
-    cipher_pool = []
-    for cp in range(0x9FA5, 0x4DFF, -1):
-        ch = chr(cp)
-        if ch not in seen:
-            cipher_pool.append(ch)
-            seen.add(ch)
-            if len(cipher_pool) == 4096:
-                break
-
-    return plain_pool, cipher_pool
+            chars.append(bytes([high, low]).decode("gb2312"))
+    return chars
 
 
-PLAIN_POOL, CIPHER_POOL = _build_pools()
+LEVEL1_LIST = _build_gb2312_level1()
+LEVEL1_SET = set(LEVEL1_LIST)
+
+# 2字节 UTF-8 前缀 -> 一级常用字候选表（用于奇数汉字产生  时的残缺字提示）
+PREFIX2_MAP = {}
+for _ch in LEVEL1_LIST:
+    _b = _ch.encode("utf-8")
+    PREFIX2_MAP.setdefault(_b[:2], []).append(_ch)
 
 
-def _fnv1a_32(text: str) -> int:
-    h = 0x811C9DC5
-    for b in text.encode("utf-8"):
-        h ^= b
-        h = (h * 0x01000193) & 0xFFFFFFFF
-    return h
+def encode_utf8_as_gbk(text: str) -> str:
+    """正常中文 -> 千禧古文乱码（UTF-8 字节按 GBK 解码）"""
+    return text.encode("utf-8").decode("gbk", errors="replace")
 
 
-def _mulberry32(seed: int):
-    state = seed & 0xFFFFFFFF
-    while True:
-        state = (state + 0x6D2B79F5) & 0xFFFFFFFF
-        t = state
-        t = ((t ^ (t >> 15)) * (t | 1)) & 0xFFFFFFFF
-        t ^= (t + (((t ^ (t >> 7)) * (t | 61)) & 0xFFFFFFFF)) & 0xFFFFFFFF
-        t = (t ^ (t >> 14)) & 0xFFFFFFFF
-        yield t
+def decode_gbk_as_utf8(text: str, show_candidates: bool = False) -> str:
+    """千禧古文乱码 -> 正常中文（GBK 字节按 UTF-8 解码）"""
+    parts = text.split("\ufffd")
+    out_parts = []
+    for idx, part in enumerate(parts):
+        if part:
+            raw = part.encode("gbk", errors="replace")
+            if idx < len(parts) - 1:
+                if len(raw) >= 2 and (raw[-2] & 0xF0) == 0xE0 and (raw[-1] & 0xC0) == 0x80:
+                    head = raw[:-2].decode("utf-8", errors="replace")
+                    if show_candidates:
+                        cands = PREFIX2_MAP.get(raw[-2:], [])
+                        hint = f"[{''.join(cands[:6])}…]" if cands else "\ufffd"
+                        out_parts.append(head + hint)
+                    else:
+                        out_parts.append(head + "\ufffd")
+                    continue
+            out_parts.append(raw.decode("utf-8", errors="replace"))
+        elif idx < len(parts) - 1:
+            out_parts.append("\ufffd")
+    return "".join(out_parts)
 
 
-def build_mapping(key: str):
-    n = len(PLAIN_POOL)
-    idx = list(range(n))
-    rng = _mulberry32(_fnv1a_32(key or DEFAULT_KEY))
-    for i in range(n - 1, 0, -1):
-        j = next(rng) % (i + 1)
-        idx[i], idx[j] = idx[j], idx[i]
+def _common_hanzi_score(text: str) -> int:
+    return sum(1 for ch in text if ch in LEVEL1_SET)
 
-    mapping = {}
-    for i in range(n):
-        p = PLAIN_POOL[i]
-        c = CIPHER_POOL[idx[i]]
-        mapping[p] = c
-        mapping[c] = p
-    return mapping
+
+def _looks_like_garbled(segment: str) -> bool:
+    has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in segment)
+    if not has_cjk:
+        return False
+    try:
+        decoded = decode_gbk_as_utf8(segment, show_candidates=False)
+    except Exception:
+        return False
+    orig_score = _common_hanzi_score(segment)
+    dec_score = _common_hanzi_score(decoded)
+    orig_fffd = segment.count("\ufffd")
+    dec_fffd = decoded.count("\ufffd")
+    if dec_score > orig_score and dec_fffd <= orig_fffd + 1:
+        return True
+    if orig_fffd > 0 and dec_score >= max(1, orig_score):
+        return True
+    return False
+
+
+def auto_transform_line(line: str, mode: str = "auto", show_candidates: bool = False):
+    if not line.strip():
+        return line, ""
+
+    # 保留 QQ 聊天头（如 `阿凯 14:01:20`）
+    if re.match(r"^.+?\s+\d{1,2}:\d{2}:\d{2}\s*$", line):
+        return line, ""
+
+    if mode == "encode":
+        return encode_utf8_as_gbk(line), "中文 → 乱码 (UTF-8→GBK)"
+    if mode == "decode":
+        return decode_gbk_as_utf8(line, show_candidates=show_candidates), "乱码 → 中文 (GBK→UTF-8)"
+
+    if _looks_like_garbled(line):
+        return decode_gbk_as_utf8(line, show_candidates=show_candidates), "自动解码 (GBK→UTF-8)"
+    return encode_utf8_as_gbk(line), "自动编码 (UTF-8→GBK)"
+
+
+def transform_text(text: str, mode: str = "auto", show_candidates: bool = False):
+    lines = text.split("\n")
+    out_lines = []
+    last_dir = ""
+    for line in lines:
+        res, direction = auto_transform_line(line, mode=mode, show_candidates=show_candidates)
+        out_lines.append(res)
+        if direction:
+            last_dir = direction
+    return "\n".join(out_lines), last_dir
 
 
 class ZhuanMaQiApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("转码器 - 千禧网络怪谈复刻版（抖音@jadespart/陈小英家的牛）")
-        self.root.geometry("580x460")
-        self.root.minsize(420, 340)
+        self.root.title(WINDOW_TITLE)
+        self.root.geometry("580x470")
+        self.root.minsize(460, 350)
         self.root.configure(bg="#ECE9D8")
 
-        self.current_key = DEFAULT_KEY
-        self.mapping = build_mapping(self.current_key)
+        self.mode_var = tk.StringVar(value="auto")
+        self.cand_var = tk.BooleanVar(value=False)
 
         self._build_ui()
 
@@ -103,12 +132,11 @@ class ZhuanMaQiApp:
         font_ui = ("SimSun", 10)
         font_text = ("SimSun", 11)
 
-        # 先固定底部状态栏，防止被文本框挤出窗口
         status_frame = tk.Frame(self.root, bg=bg, bd=1, relief=tk.SUNKEN)
         status_frame.pack(side=tk.BOTTOM, fill=tk.X)
         self.status_left = tk.Label(
             status_frame,
-            text="码表：4096  字库：3755 字",
+            text="编码：UTF-8 ↔ GBK  字库：3755 字",
             bg=bg,
             fg="#333333",
             font=("SimSun", 9),
@@ -120,7 +148,7 @@ class ZhuanMaQiApp:
 
         self.status_right = tk.Label(
             status_frame,
-            text="就绪",
+            text="就绪（自动识别方向）",
             bg=bg,
             fg="#555555",
             font=("SimSun", 9),
@@ -130,16 +158,14 @@ class ZhuanMaQiApp:
         )
         self.status_right.pack(side=tk.RIGHT)
 
-        # 主区域用 grid 严格均分上下两个文本框
         main = tk.Frame(self.root, bg=bg, padx=10, pady=8)
         main.pack(fill=tk.BOTH, expand=True)
         main.columnconfigure(0, weight=1)
         main.rowconfigure(1, weight=1, uniform="box")
         main.rowconfigure(3, weight=1, uniform="box")
 
-        # 上部：打字区标题与按钮
         top_bar = tk.Frame(main, bg=bg)
-        top_bar.grid(row=0, column=0, sticky="ew", pady=(0, 3))
+        top_bar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         tk.Label(top_bar, text="打字：", bg=bg, fg="#000000", font=font_ui).pack(side=tk.LEFT)
 
         btn_cfg = dict(
@@ -155,7 +181,20 @@ class ZhuanMaQiApp:
         tk.Button(top_bar, text="清空", command=self.clear_all, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
         tk.Button(top_bar, text="互换", command=self.swap_text, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
         tk.Button(top_bar, text="复制结果", command=self.copy_output, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
-        tk.Button(top_bar, text="密钥", command=self.change_key, **btn_cfg).pack(side=tk.RIGHT)
+
+        mode_frame = tk.Frame(top_bar, bg=bg)
+        mode_frame.pack(side=tk.RIGHT, padx=(0, 8))
+        for label, val in [("自动", "auto"), ("转乱码", "encode"), ("解乱码", "decode")]:
+            tk.Radiobutton(
+                mode_frame,
+                text=label,
+                variable=self.mode_var,
+                value=val,
+                bg=bg,
+                activebackground=bg,
+                font=("SimSun", 9),
+                command=self.on_input_change,
+            ).pack(side=tk.LEFT)
 
         in_frame = tk.Frame(main, bg="#7F9DB9", bd=1)
         in_frame.grid(row=1, column=0, sticky="nsew")
@@ -176,10 +215,18 @@ class ZhuanMaQiApp:
         self.input_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         in_scroll.config(command=self.input_text.yview)
 
-        # 下部：结果区
-        tk.Label(main, text="结果：", bg=bg, fg="#000000", font=font_ui, anchor="w").grid(
-            row=2, column=0, sticky="ew", pady=(8, 3)
-        )
+        mid_bar = tk.Frame(main, bg=bg)
+        mid_bar.grid(row=2, column=0, sticky="ew", pady=(8, 3))
+        tk.Label(mid_bar, text="结果：", bg=bg, fg="#000000", font=font_ui).pack(side=tk.LEFT)
+        tk.Checkbutton(
+            mid_bar,
+            text="残缺字()显示字库候选",
+            variable=self.cand_var,
+            bg=bg,
+            activebackground=bg,
+            font=("SimSun", 9),
+            command=self.on_input_change,
+        ).pack(side=tk.RIGHT)
 
         out_frame = tk.Frame(main, bg="#7F9DB9", bd=1)
         out_frame.grid(row=3, column=0, sticky="nsew")
@@ -200,7 +247,6 @@ class ZhuanMaQiApp:
         self.output_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         out_scroll.config(command=self.output_text.yview)
 
-        # 绑定实时输入事件（兼容中文输入法与粘贴）
         self.input_text.bind("<KeyRelease>", self.on_input_change)
         self.input_text.bind("<<Modified>>", self._on_modified)
         self.input_text.bind("<<Paste>>", lambda e: self.root.after(10, self.on_input_change))
@@ -211,29 +257,24 @@ class ZhuanMaQiApp:
             self.input_text.edit_modified(False)
             self.on_input_change()
 
-    def transform(self, text: str):
-        mapped = 0
-        out = []
-        for ch in text:
-            rep = self.mapping.get(ch)
-            if rep is not None:
-                out.append(rep)
-                mapped += 1
-            else:
-                out.append(ch)
-        return "".join(out), mapped
-
     def on_input_change(self, _event=None):
         src = self.input_text.get("1.0", "end-1c")
-        res, mapped = self.transform(src)
+        if not src:
+            self.output_text.config(state=tk.NORMAL)
+            self.output_text.delete("1.0", tk.END)
+            self.output_text.config(state=tk.DISABLED)
+            self.status_right.config(text="就绪（自动识别方向）")
+            return
+        res, direction = transform_text(
+            src,
+            mode=self.mode_var.get(),
+            show_candidates=self.cand_var.get(),
+        )
         self.output_text.config(state=tk.NORMAL)
         self.output_text.delete("1.0", tk.END)
         self.output_text.insert("1.0", res)
         self.output_text.config(state=tk.DISABLED)
-        if src:
-            self.status_right.config(text=f"已转码 {mapped} 字")
-        else:
-            self.status_right.config(text="就绪")
+        self.status_right.config(text=direction or "已转换")
 
     def copy_output(self):
         res = self.output_text.get("1.0", "end-1c")
@@ -254,20 +295,6 @@ class ZhuanMaQiApp:
     def clear_all(self):
         self.input_text.delete("1.0", tk.END)
         self.on_input_change()
-
-    def change_key(self):
-        new_key = simpledialog.askstring(
-            "码表密钥",
-            "请输入双方约定的密钥（留空恢复默认密钥 runkang2000）：",
-            initialvalue=self.current_key,
-            parent=self.root,
-        )
-        if new_key is None:
-            return
-        self.current_key = new_key.strip() or DEFAULT_KEY
-        self.mapping = build_mapping(self.current_key)
-        self.on_input_change()
-        self.status_right.config(text="密钥已更新")
 
 
 def main():

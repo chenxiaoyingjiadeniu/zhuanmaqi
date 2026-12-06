@@ -89,7 +89,7 @@ class ZhuanMaQiApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("转码器")
-        self.root.geometry("540x430")
+        self.root.geometry("540x460")
         self.root.minsize(420, 340)
         self.root.configure(bg="#ECE9D8")
 
@@ -103,71 +103,7 @@ class ZhuanMaQiApp:
         font_ui = ("SimSun", 10)
         font_text = ("SimSun", 11)
 
-        main = tk.Frame(self.root, bg=bg, padx=10, pady=8)
-        main.pack(fill=tk.BOTH, expand=True)
-
-        # 上部：打字区
-        top_bar = tk.Frame(main, bg=bg)
-        top_bar.pack(fill=tk.X, pady=(0, 3))
-        tk.Label(top_bar, text="打字：", bg=bg, fg="#000000", font=font_ui).pack(side=tk.LEFT)
-
-        btn_cfg = dict(
-            bg="#ECE9D8",
-            activebackground="#E0DCC8",
-            relief=tk.RAISED,
-            bd=1,
-            font=("SimSun", 9),
-            padx=6,
-            pady=1,
-            cursor="hand2",
-        )
-        tk.Button(top_bar, text="清空", command=self.clear_all, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
-        tk.Button(top_bar, text="互换", command=self.swap_text, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
-        tk.Button(top_bar, text="复制结果", command=self.copy_output, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
-        tk.Button(top_bar, text="密钥", command=self.change_key, **btn_cfg).pack(side=tk.RIGHT)
-
-        in_frame = tk.Frame(main, bg="#7F9DB9", bd=1)
-        in_frame.pack(fill=tk.BOTH, expand=True)
-        in_scroll = tk.Scrollbar(in_frame, orient=tk.VERTICAL)
-        in_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.input_text = tk.Text(
-            in_frame,
-            wrap=tk.WORD,
-            font=font_text,
-            bg="#FFFFFF",
-            fg="#000000",
-            relief=tk.FLAT,
-            bd=2,
-            yscrollcommand=in_scroll.set,
-            undo=True,
-        )
-        self.input_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        in_scroll.config(command=self.input_text.yview)
-
-        # 下部：结果区
-        tk.Label(main, text="结果：", bg=bg, fg="#000000", font=font_ui, anchor="w").pack(
-            fill=tk.X, pady=(8, 3)
-        )
-
-        out_frame = tk.Frame(main, bg="#7F9DB9", bd=1)
-        out_frame.pack(fill=tk.BOTH, expand=True)
-        out_scroll = tk.Scrollbar(out_frame, orient=tk.VERTICAL)
-        out_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.output_text = tk.Text(
-            out_frame,
-            wrap=tk.WORD,
-            font=font_text,
-            bg="#FFFFFF",
-            fg="#000000",
-            relief=tk.FLAT,
-            bd=2,
-            state=tk.DISABLED,
-            yscrollcommand=out_scroll.set,
-        )
-        self.output_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        out_scroll.config(command=self.output_text.yview)
-
-        # 底部状态栏（复刻原版样式）
+        # 先固定底部状态栏，防止被文本框挤出窗口
         status_frame = tk.Frame(self.root, bg=bg, bd=1, relief=tk.SUNKEN)
         status_frame.pack(side=tk.BOTTOM, fill=tk.X)
         self.status_left = tk.Label(
@@ -194,10 +130,86 @@ class ZhuanMaQiApp:
         )
         self.status_right.pack(side=tk.RIGHT)
 
-        # 绑定实时输入事件
+        # 主区域用 grid 严格均分上下两个文本框
+        main = tk.Frame(self.root, bg=bg, padx=10, pady=8)
+        main.pack(fill=tk.BOTH, expand=True)
+        main.columnconfigure(0, weight=1)
+        main.rowconfigure(1, weight=1, uniform="box")
+        main.rowconfigure(3, weight=1, uniform="box")
+
+        # 上部：打字区标题与按钮
+        top_bar = tk.Frame(main, bg=bg)
+        top_bar.grid(row=0, column=0, sticky="ew", pady=(0, 3))
+        tk.Label(top_bar, text="打字：", bg=bg, fg="#000000", font=font_ui).pack(side=tk.LEFT)
+
+        btn_cfg = dict(
+            bg="#ECE9D8",
+            activebackground="#E0DCC8",
+            relief=tk.RAISED,
+            bd=1,
+            font=("SimSun", 9),
+            padx=6,
+            pady=1,
+            cursor="hand2",
+        )
+        tk.Button(top_bar, text="清空", command=self.clear_all, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
+        tk.Button(top_bar, text="互换", command=self.swap_text, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
+        tk.Button(top_bar, text="复制结果", command=self.copy_output, **btn_cfg).pack(side=tk.RIGHT, padx=(4, 0))
+        tk.Button(top_bar, text="密钥", command=self.change_key, **btn_cfg).pack(side=tk.RIGHT)
+
+        in_frame = tk.Frame(main, bg="#7F9DB9", bd=1)
+        in_frame.grid(row=1, column=0, sticky="nsew")
+        in_scroll = tk.Scrollbar(in_frame, orient=tk.VERTICAL)
+        in_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.input_text = tk.Text(
+            in_frame,
+            height=8,
+            wrap=tk.WORD,
+            font=font_text,
+            bg="#FFFFFF",
+            fg="#000000",
+            relief=tk.FLAT,
+            bd=2,
+            yscrollcommand=in_scroll.set,
+            undo=True,
+        )
+        self.input_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        in_scroll.config(command=self.input_text.yview)
+
+        # 下部：结果区
+        tk.Label(main, text="结果：", bg=bg, fg="#000000", font=font_ui, anchor="w").grid(
+            row=2, column=0, sticky="ew", pady=(8, 3)
+        )
+
+        out_frame = tk.Frame(main, bg="#7F9DB9", bd=1)
+        out_frame.grid(row=3, column=0, sticky="nsew")
+        out_scroll = tk.Scrollbar(out_frame, orient=tk.VERTICAL)
+        out_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.output_text = tk.Text(
+            out_frame,
+            height=8,
+            wrap=tk.WORD,
+            font=font_text,
+            bg="#FFFFFF",
+            fg="#000000",
+            relief=tk.FLAT,
+            bd=2,
+            state=tk.DISABLED,
+            yscrollcommand=out_scroll.set,
+        )
+        self.output_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        out_scroll.config(command=self.output_text.yview)
+
+        # 绑定实时输入事件（兼容中文输入法与粘贴）
         self.input_text.bind("<KeyRelease>", self.on_input_change)
+        self.input_text.bind("<<Modified>>", self._on_modified)
         self.input_text.bind("<<Paste>>", lambda e: self.root.after(10, self.on_input_change))
         self.input_text.bind("<<Cut>>", lambda e: self.root.after(10, self.on_input_change))
+
+    def _on_modified(self, _event=None):
+        if self.input_text.edit_modified():
+            self.input_text.edit_modified(False)
+            self.on_input_change()
 
     def transform(self, text: str):
         mapped = 0
@@ -255,7 +267,7 @@ class ZhuanMaQiApp:
         self.current_key = new_key.strip() or DEFAULT_KEY
         self.mapping = build_mapping(self.current_key)
         self.on_input_change()
-        self.status_right.config(text=f"密钥已更新")
+        self.status_right.config(text="密钥已更新")
 
 
 def main():
